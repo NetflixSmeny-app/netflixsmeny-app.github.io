@@ -238,6 +238,7 @@ textarea.inp{resize:vertical;min-height:70px}
 .delta.p{color:var(--accent)}.delta.m{color:var(--danger)}
 .drow{display:grid;grid-template-columns:44px 1fr auto auto;gap:10px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 .drow:first-child{border-top:0}
+.credit{text-align:center;font-size:12px;letter-spacing:.08em;color:var(--muted);opacity:.55;margin:18px 0 0}
 @media (prefers-reduced-motion:no-preference){.sheet{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}
 </style>
 
@@ -647,6 +648,7 @@ function renderSettings(){
     <p class="small" style="margin:0">Все смены хранятся только на этом телефоне. Сохраняйте копию раз в месяц, чтобы ничего не потерять при смене телефона.</p>
     <div class="row"><button class="btn" data-act="backup">Сохранить копию</button><label class="btn" style="text-align:center">Восстановить<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
     <button class="btn danger" data-act="resetSettings">Вернуть сетку по умолчанию</button></div>`;
+  h+=`<p class="credit">Created by Coconut</p>`;
   return h;
 }
 
