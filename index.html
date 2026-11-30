@@ -238,6 +238,7 @@ textarea.inp{resize:vertical;min-height:70px}
 .delta.p{color:var(--accent)}.delta.m{color:var(--danger)}
 .drow{display:grid;grid-template-columns:44px 1fr auto auto;gap:10px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 .drow:first-child{border-top:0}
+.lead{margin:0;font-family:var(--font);font-size:15px;line-height:1.5;white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:10px 12px}
 .credit{text-align:center;font-size:12px;letter-spacing:.08em;color:var(--muted);opacity:.55;margin:18px 0 0}
 @media (prefers-reduced-motion:no-preference){.sheet{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}
 </style>
@@ -522,6 +523,7 @@ function openMonths(){
 function renderSum(){
   const list=monthShifts(), c=calc(list);
   let h=heroHtml(c,list.length);
+  h+=`<div class="sec-title">Тотал для тимлида</div><div class="card pad"><pre class="lead num">${esc(leadText())}</pre><button class="btn primary" data-act="copyLead">Скопировать тотал за месяц</button></div>`;
   h+=`<div class="sec-title">ЗП по сетке</div><div class="card" style="overflow-x:auto"><table class="num"><thead><tr><th>Категория</th><th>Тотал</th><th>%</th><th>ЗП</th></tr></thead><tbody>`;
   for(const r of c.rows){
     let nx="";
@@ -719,6 +721,18 @@ function openShift(id,preset){
 
 let tt;function toast(m){let t=document.querySelector(".toast");if(!t){t=document.createElement("div");t.className="toast";document.body.appendChild(t);}t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2000);}
 
+function leadText(){
+  const c=calc(monthShifts()),v=id=>c.byField[id]||0;
+  const f=n=>{const r=Math.round(n*100)/100;return (r%1?r.toFixed(2):String(r)).replace(".",",")+"$";};
+  const L=[["V3 Fansly","f_v3fansly"],["Fansly","f_fansly"],["OF","f_of"],["V3 OF","f_v3of"],["PayPal","f_pp"],["crypto","f_crypto"]];
+  let out=L.map(([n,id])=>`${n} - ${f(v(id))}`);
+  if(v("f_flash"))out.push(`Флеш - ${f(v("f_flash"))}`);
+  if(v("f_ton"))out.push(`TON - ${f(v("f_ton"))}`);
+  const known=new Set(["f_v3fansly","f_fansly","f_of","f_v3of","f_pp","f_crypto","f_flash","f_ton"]);
+  for(const fl of state.settings.fields)if(!known.has(fl.id)&&v(fl.id))out.push(`${fl.name} - ${f(v(fl.id))}`);
+  out.push(`Total - ${f(c.total)}`);
+  return out.join("\n");
+}
 function reportText(){
   const list=monthShifts(),c=calc(list);
   let s=`Отчёт за ${MONTHS[ui.m]} ${ui.y}\nСмен: ${list.length}\n\nТотал по пунктам:\n`;
@@ -787,6 +801,7 @@ document.addEventListener("click",e=>{
     case "clearDemo":state.shifts=state.shifts.filter(s=>!s.demo);save();render();toast("Смены из таблицы убраны");break;
     case "addGroup":S.groups.push({id:uid(),name:"Новая категория",tiers:[{from:0,pct:20}]});save();render();break;
     case "addField":S.fields.push({id:uid(),name:"Новое поле",group:S.groups[0].id});save();render();break;
+    case "copyLead":copy(leadText());break;
     case "copyReport":copy(reportText());break;
     case "exportCsv":giveFile(`smeny-${ui.y}-${String(ui.m+1).padStart(2,"0")}.csv`,csv(),"text/csv");break;
     case "backup":giveFile(`smeny-kopiya-${iso(new Date())}.json`,JSON.stringify(state,null,1),"application/json");break;
