@@ -239,6 +239,13 @@ textarea.inp{resize:vertical;min-height:70px}
 .drow{display:grid;grid-template-columns:44px 1fr auto auto;gap:10px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 .drow:first-child{border-top:0}
 .lead{margin:0;font-family:var(--font);font-size:15px;line-height:1.5;white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:10px 12px}
+.hero-tot{all:unset;cursor:pointer;display:block;border-radius:10px}
+.hero-tot:focus-visible{outline:2px solid var(--accent-fg);outline-offset:3px}
+.hero .mode-lbl{display:inline-block;margin-top:3px;font-size:12px;font-weight:600;background:rgba(255,255,255,.2);border-radius:999px;padding:1px 8px}
+.hero .alt{font-size:12px;opacity:.8;margin-top:2px}
+.seg.seg3{grid-template-columns:repeat(3,1fr)}
+.seg.seg3 button{font-size:14px}
+.fee{display:grid;grid-template-columns:1fr 72px auto 32px;gap:6px;align-items:center;font-size:14px;color:var(--muted)}
 .credit{text-align:center;font-size:12px;letter-spacing:.08em;color:var(--muted);opacity:.55;margin:18px 0 0}
 @media (prefers-reduced-motion:no-preference){.sheet{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}
 </style>
@@ -283,10 +290,12 @@ function defaultSettings(){
   return {
     currency:"$",
     daysOff:[6,0],
+    payBase:"mixed",
+    showNet:false,
     groups:[
-      {id:"of",name:"ОФ",tiers:[{from:0,pct:25},{from:10000,pct:30}]},
-      {id:"fansly",name:"Фансли",tiers:[{from:0,pct:20},{from:5000,pct:25}]},
-      {id:"flash",name:"Флеш анкеты",tiers:[{from:0,pct:18}]},
+      {id:"of",name:"ОФ",fee:20,tiers:[{from:0,pct:25},{from:10000,pct:30}]},
+      {id:"fansly",name:"Фансли",fee:20,tiers:[{from:0,pct:20},{from:5000,pct:25}]},
+      {id:"flash",name:"Флеш анкеты",fee:20,tiers:[{from:0,pct:18}]},
       {id:"pp",name:"PayPal",tiers:[{from:0,pct:23},{from:2500,pct:27},{from:5000,pct:32}]},
       {id:"crypto",name:"Крипта",tiers:[{from:0,pct:25},{from:2500,pct:30},{from:5000,pct:35}]},
       {id:"ton",name:"TON",tiers:[{from:0,pct:25}]}
@@ -320,10 +329,17 @@ function save(){
 let state=load();
 if(!state||!state.settings){state={settings:defaultSettings(),shifts:demoShifts(),seed:5};save();}
 else if(state.seed!==5){state.shifts=state.shifts.filter(s=>!s.demo).concat(demoShifts());state.seed=5;if(!state.settings.daysOff)state.settings.daysOff=[6,0];save();}
-if(!state.overrides)state.overrides={};
-if(!state.adj)state.adj={};
-if(!state.goals)state.goals={};
-if(!state.settings.daysOff)state.settings.daysOff=[];
+function migrate(){
+  if(!state.overrides)state.overrides={};
+  if(!state.adj)state.adj={};
+  if(!state.goals)state.goals={};
+  const S=state.settings;
+  if(!S.daysOff)S.daysOff=[];
+  // v2: site fee (OF / Fansly take 20%) and what the salary grid is based on
+  if(!S.feeV){const DEF={of:20,fansly:20,flash:20};for(const g of S.groups)if(g.fee==null)g.fee=DEF[g.id]||0;
+    if(!S.payBase)S.payBase="mixed";if(S.showNet==null)S.showNet=false;S.feeV=1;}
+}
+migrate();save();
 try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
 
 let ui={tab:"shifts",y:new Date().getFullYear(),m:new Date().getMonth()};
@@ -350,13 +366,24 @@ function rateFor(group,sum){
   for(const r of t){if(sum>=r.from)pct=r.pct;else{next=r;break;}}
   return {pct,next};
 }
+// net = after the site's fee (OF / Fansly keep 20%); gross = as written in reports
+function feeOf(gid){const g=state.settings.groups.find(x=>x.id===gid);return g?num(g.fee):0;}
+function netVal(fid,v){const g=groupOf(fid);return num(v)*(1-(g?feeOf(g):0)/100);}
+function shiftNet(sh){return Object.entries(sh.vals||{}).reduce((a,[k,v])=>a+netVal(k,v),0);}
+function showNet(){return !!state.settings.showNet;}
+function shiftShown(sh){return showNet()?shiftNet(sh):shiftTotal(sh);}
+function payBase(){return state.settings.payBase||"mixed";}
+function payBases(base,sum,net){return {tierSum:base==="net"?net:sum,paySum:base==="gross"?sum:net};}
 function calc(shifts){
-  const byField={},byGroup={};
-  for(const s of shifts)for(const [k,v] of Object.entries(s.vals||{})){const n=num(v);if(!n)continue;byField[k]=(byField[k]||0)+n;const g=groupOf(k);if(g)byGroup[g]=(byGroup[g]||0)+n;}
-  const rows=state.settings.groups.map(g=>{const sum=byGroup[g.id]||0;const {pct,next}=rateFor(g,sum);return {g,sum,pct,next,pay:sum*pct/100};});
-  const total=rows.reduce((a,r)=>a+r.sum,0), pay=rows.reduce((a,r)=>a+r.pay,0);
-  return {byField,rows,total,pay};
+  const byField={},byGroup={},byGroupNet={};
+  for(const s of shifts)for(const [k,v] of Object.entries(s.vals||{})){const n=num(v);if(!n)continue;byField[k]=(byField[k]||0)+n;const g=groupOf(k);if(g){byGroup[g]=(byGroup[g]||0)+n;byGroupNet[g]=(byGroupNet[g]||0)+netVal(k,n);}}
+  const base=payBase();
+  const rows=state.settings.groups.map(g=>{const sum=byGroup[g.id]||0,net=byGroupNet[g.id]||0;const {tierSum,paySum}=payBases(base,sum,net);
+    const {pct,next}=rateFor(g,tierSum);return {g,sum,net,fee:feeOf(g.id),tierSum,paySum,pct,next,pay:paySum*pct/100};});
+  const total=rows.reduce((a,r)=>a+r.sum,0), totalNet=rows.reduce((a,r)=>a+r.net,0), pay=rows.reduce((a,r)=>a+r.pay,0);
+  return {byField,rows,total,totalNet,shown:showNet()?totalNet:total,pay};
 }
+const BASE_LBL={net:"от чистых",mixed:"порог по грязным, % от чистых",gross:"от грязных"};
 
 // Telegram report parser
 function classify(low){
@@ -427,8 +454,9 @@ function render(){
 }
 function heroHtml(c,n){
   let off=0;const L=lastShownDay();for(let d=1;d<=L;d++){const ds=dstr(d);if(isOff(ds)&&!state.shifts.some(s=>s.date===ds))off++;}
-  return `<section class="hero"><div><div class="lbl">Тотал за месяц</div><div class="big num">${money(c.total)}</div></div>
-  <div><div class="lbl">ЗП за месяц</div><div class="big num">${money(c.pay)}</div></div>
+  const nt=showNet();
+  return `<section class="hero"><button class="hero-tot" data-act="toggleNet" aria-label="Переключить: чистые или грязные"><div class="lbl">Тотал за месяц</div><div class="big num">${money(c.shown)}</div><span class="mode-lbl">${nt?"чистые":"грязные"} ⇄</span><div class="alt num">${nt?"грязные "+money(c.total):"чистые "+money(c.totalNet)}</div></button>
+  <div><div class="lbl">ЗП за месяц</div><div class="big num">${money(c.pay)}</div><div class="alt">${BASE_LBL[payBase()]}</div></div>
   <div class="sub num">${n} ${plural(n,"смена","смены","смен")} · ${off} ${plural(off,"выходной","выходных","выходных")}</div></section>`;
 }
 function plural(n,a,b,c){n=Math.abs(n)%100;const n1=n%10;if(n>10&&n<20)return c;if(n1>1&&n1<5)return b;if(n1===1)return a;return c;}
@@ -436,7 +464,7 @@ function shiftRow(s){
   const d=parseIso(s.date),off=isOff(s.date);
   const chips=state.settings.fields.filter(f=>num(s.vals[f.id])).map(f=>`<span class="chip num">${esc(f.name)} ${money(num(s.vals[f.id]))}</span>`).join("");
   return `<button class="shift" data-edit="${s.id}"><div class="day"><b>${d.getDate()}</b><span>${WD[d.getDay()]}</span></div>
-      <div class="mid"><div class="sum num">${money(shiftTotal(s))}${off?'<span class="tag-off">в выходной</span>':""}${s.reported!=null&&Math.abs(s.reported-shiftTotal(s))>0.009?`<span class="tag-mis">в отчёте ${money(s.reported)}</span>`:""}${s.demo?'<span class="tag-demo">из таблицы</span>':""}</div><div class="chips">${chips}</div>${s.note?`<div class="note">${esc(s.note)}</div>`:""}</div></button>`;
+      <div class="mid"><div class="sum num">${money(shiftShown(s))}${off?'<span class="tag-off">в выходной</span>':""}${s.reported!=null&&Math.abs(s.reported-shiftTotal(s))>0.009?`<span class="tag-mis">в отчёте ${money(s.reported)}</span>`:""}${s.demo?'<span class="tag-demo">из таблицы</span>':""}</div><div class="chips">${chips}</div>${s.note?`<div class="note">${esc(s.note)}</div>`:""}</div></button>`;
 }
 function renderShifts(){
   const list=monthShifts(), c=calc(list);
@@ -492,7 +520,7 @@ function renderCalMonth(){
   for(let i=0;i<first;i++)h+=`<div class="cd out"></div>`;
   for(let d=1;d<=n;d++){
     const ds=dstr(d),sh=list.filter(s=>s.date===ds),off=isOff(ds),fut=parseIso(ds)>t;
-    const tot=sh.reduce((a,s)=>a+shiftTotal(s),0);
+    const tot=sh.reduce((a,s)=>a+shiftShown(s),0);
     const cls=["cd",sh.length?"has":"",off?"off":"",ds===tds?"today":"",fut&&!sh.length?"fut":""].join(" ");
     const lbl=sh.length?money(Math.round(tot)):(off?"вых":"");
     h+=`<button class="${cls}" data-day="${ds}" aria-label="${d}"><b>${d}</b><small>${lbl||"&nbsp;"}</small></button>`;
@@ -507,13 +535,13 @@ function renderMonths(){
   const keys=Object.keys(by).sort().reverse();let h="",yr="";
   for(const k of keys){const y=k.slice(0,4);if(y!==yr){if(yr)h+=`</div>`;h+=`<div class="yr">${y}</div><div class="card">`;yr=y;}
     const c=calc(by[k]),m=+k.slice(5)-1,sel=(+y===ui.y&&m===ui.m);
-    h+=`<button class="mrow ${sel?"cur":""}" data-month="${k}"><span style="text-transform:capitalize">${MONTHS[m]}</span><span class="num">${money(c.total)}</span><span class="num zp">${money(c.pay)}</span></button>`;}
+    h+=`<button class="mrow ${sel?"cur":""}" data-month="${k}"><span style="text-transform:capitalize">${MONTHS[m]}</span><span class="num">${money(c.shown)}</span><span class="num zp">${money(c.pay)}</span></button>`;}
   if(yr)h+=`</div>`;
   return h;
 }
 function openMonths(){
   $("#sheetRoot").innerHTML=`<div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-label="Месяцы"><div class="sheet-head"><span></span><h2>Все месяцы</h2><button id="cancel">Закрыть</button></div>
-  <p class="small" style="margin:0 4px">Тотал и ЗП по каждому месяцу</p>${renderMonths()}</div></div>`;
+  <p class="small" style="margin:0 4px">Тотал (${showNet()?"чистые":"грязные"}) и ЗП по каждому месяцу</p>${renderMonths()}</div></div>`;
   document.body.style.overflow="hidden";
   const close=()=>{$("#sheetRoot").innerHTML="";document.body.style.overflow="";};
   $("#cancel").onclick=close;$("#scrim").onclick=e=>{if(e.target.id==="scrim")close();};
@@ -523,16 +551,17 @@ function openMonths(){
 function renderSum(){
   const list=monthShifts(), c=calc(list);
   let h=heroHtml(c,list.length);
-  h+=`<div class="sec-title">Тотал для тимлида</div><div class="card pad"><pre class="lead num">${esc(leadText())}</pre><button class="btn primary" data-act="copyLead">Скопировать тотал за месяц</button></div>`;
-  h+=`<div class="sec-title">ЗП по сетке</div><div class="card" style="overflow-x:auto"><table class="num"><thead><tr><th>Категория</th><th>Тотал</th><th>%</th><th>ЗП</th></tr></thead><tbody>`;
+  h+=`<div class="sec-title">Тотал для тимлида</div><div class="card pad"><pre class="lead num">${esc(leadText())}</pre><button class="btn primary" data-act="copyLead">Скопировать тотал за месяц</button><span class="small">Суммы грязные, как в отчётах.</span></div>`;
+  h+=`<div class="sec-title">ЗП по сетке</div><div class="card" style="overflow-x:auto"><table class="num"><thead><tr><th>Категория</th><th>${payBase()==="gross"?"Грязные":"Чистые"}</th><th>%</th><th>ЗП</th></tr></thead><tbody>`;
   for(const r of c.rows){
     let nx="";
-    if(r.next){const left=r.next.from-r.sum;const prevFrom=[...r.g.tiers].sort((a,b)=>a.from-b.from).filter(t=>t.from<=r.sum).pop();
-      const base=prevFrom?prevFrom.from:0;const w=Math.max(0,Math.min(100,(r.sum-base)/(r.next.from-base)*100));
-      nx=`<span class="next">до ${r.next.pct}% ещё ${money(left)}</span><div class="bar"><i style="width:${w.toFixed(1)}%"></i></div>`;}
-    h+=`<tr><td>${esc(r.g.name)}${nx}</td><td>${money(r.sum)}</td><td><span class="pct">${r.pct}%</span></td><td>${money(r.pay)}</td></tr>`;
+    if(r.next){const left=r.next.from-r.tierSum;const prevFrom=[...r.g.tiers].sort((a,b)=>a.from-b.from).filter(t=>t.from<=r.tierSum).pop();
+      const base=prevFrom?prevFrom.from:0;const w=Math.max(0,Math.min(100,(r.tierSum-base)/(r.next.from-base)*100));
+      nx=`<span class="next">до ${r.next.pct}% ещё ${money(left)}${payBase()==="mixed"&&r.fee?" грязных":""}</span><div class="bar"><i style="width:${w.toFixed(1)}%"></i></div>`;}
+    const fl=r.fee&&r.sum&&payBase()!=="gross"?`<span class="next">грязные ${money(r.sum)} − ${r.fee}%</span>`:"";
+    h+=`<tr><td>${esc(r.g.name)}${fl}${nx}</td><td>${money(r.paySum)}</td><td><span class="pct">${r.pct}%</span></td><td>${money(r.pay)}</td></tr>`;
   }
-  h+=`</tbody><tfoot><tr><td>Итого</td><td>${money(c.total)}</td><td></td><td>${money(c.pay)}</td></tr></tfoot></table></div>`;
+  h+=`</tbody><tfoot><tr><td>Итого</td><td>${money(c.rows.reduce((a,r)=>a+r.paySum,0))}</td><td></td><td>${money(c.pay)}</td></tr></tfoot></table></div>`;
   const mk=ui.y+"-"+String(ui.m+1).padStart(2,"0"),A=state.adj[mk]||[];
   const sumT=t=>A.filter(a=>a.type===t).reduce((x,a)=>x+num(a.amount),0);
   const payout=c.pay+sumT("bonus")-sumT("fine")-sumT("advance");
@@ -552,12 +581,12 @@ function renderSum(){
   for(const f of state.settings.fields){h+=`<tr><td>${esc(f.name)}</td><td>${money(c.byField[f.id]||0)}</td></tr>`;}
   h+=`</tbody></table></div>`;
   h+=`<div class="row"><button class="btn primary" data-act="copyReport">Скопировать отчёт</button><button class="btn" data-act="exportCsv">Таблица для Excel</button></div>`;
-  h+=`<p class="small" style="margin:0 4px">Процент берётся со всей суммы категории за месяц: как только тотал дошёл до порога, новая ставка считается от всего тотала.</p>`;
+  h+=`<p class="small" style="margin:0 4px">Процент берётся со всей суммы категории за месяц: как только тотал дошёл до порога, новая ставка считается от всего тотала. Чистые = после комиссии сайта (ОФ и Фансли забирают 20%, PayPal, крипта и TON без комиссии). Как считать ЗП, меняется в настройках.</p>`;
   return h;
 }
 function renderChart(){
   const y=ui.y,data=[];
-  for(let m=0;m<12;m++){const pre=y+"-"+String(m+1).padStart(2,"0");const l=state.shifts.filter(s=>s.date.startsWith(pre));const c=calc(l);data.push({m,n:l.length,total:c.total,pay:c.pay});}
+  for(let m=0;m<12;m++){const pre=y+"-"+String(m+1).padStart(2,"0");const l=state.shifts.filter(s=>s.date.startsWith(pre));const c=calc(l);data.push({m,n:l.length,total:c.shown,pay:c.pay});}
   const withData=data.filter(d=>d.n);
   if(!withData.length)return `<div class="sec-title">${y} по месяцам</div><div class="card empty">В ${y} году смен нет.</div>`;
   const yPay=data.reduce((a,d)=>a+d.pay,0),yTot=data.reduce((a,d)=>a+d.total,0),yN=data.reduce((a,d)=>a+d.n,0);
@@ -581,8 +610,9 @@ function planDays(){const n=daysInMonth(ui.y,ui.m),a=[];for(let d=1;d<=n;d++){co
 function totalForPay(goalPay,byField){
   const F=state.settings.fields;let mix={...byField};let tot=Object.values(mix).reduce((a,b)=>a+b,0);
   if(!tot){mix={[F[0].id]:1};tot=1;}
-  const payAt=T=>{const k=T/tot;const bg={};for(const [f,v] of Object.entries(mix)){const g=groupOf(f);if(g)bg[g]=(bg[g]||0)+v*k;}
-    return state.settings.groups.reduce((a,g)=>{const s=bg[g.id]||0;return a+s*rateFor(g,s).pct/100;},0);};
+  const base=payBase();
+  const payAt=T=>{const k=T/tot;const bg={},bn={};for(const [f,v] of Object.entries(mix)){const g=groupOf(f);if(g){bg[g]=(bg[g]||0)+v*k;bn[g]=(bn[g]||0)+netVal(f,v*k);}}
+    return state.settings.groups.reduce((a,g)=>{const b=payBases(base,bg[g.id]||0,bn[g.id]||0);return a+b.paySum*rateFor(g,b.tierSum).pct/100;},0);};
   let lo=0,hi=Math.max(goalPay*20,100);for(let i=0;i<60;i++){const mid=(lo+hi)/2;if(payAt(mid)<goalPay)lo=mid;else hi=mid;}return hi;
 }
 function renderGoal(){
@@ -610,7 +640,7 @@ function renderGoal(){
   h+=`<section class="goal-hero"><div class="small">${G.type==="pay"?"ЗП":"Тотал"}: сделано из цели</div>
     <div class="big">${money(doneVal)} <span class="small" style="font-size:16px">из ${money(G.amount)}</span></div>
     <div class="gbar"><i style="width:${pct.toFixed(1)}%"></i>${isPast?"":`<b style="left:${marker.toFixed(1)}%"></b>`}</div>
-    <div class="small">${pct>=100?"Цель выполнена":`Осталось ${money(Math.max(0,G.amount-doneVal))}`}${G.type==="pay"?` · это ≈ ${money(Math.round(goalTotal))} тотала по вашей сетке`:""}</div></section>`;
+    <div class="small">${pct>=100?"Цель выполнена":`Осталось ${money(Math.max(0,G.amount-doneVal))}`}${G.type==="pay"?` · это ≈ ${money(Math.round(goalTotal))} грязного тотала по вашей сетке`:""}</div></section>`;
   if(done)h+=`<div class="status ${diff>=0?"ahead":"behind"}">${diff>=0?"Опережаете план на ":"Отстаёте от плана на "}${money(Math.abs(Math.round(diff)))} тотала</div>`;
   h+=`<div class="tiles"><div class="tile"><div class="k">План на смену</div><div class="v">${money(Math.round(perShift))}</div></div>
     <div class="tile"><div class="k">Нужно теперь</div><div class="v">${left?money(Math.round(needPer)):"—"}</div></div>
@@ -625,13 +655,17 @@ function renderGoal(){
 }
 function renderSettings(){
   const S=state.settings;
-  let h=`<div class="sec-title">Процентная сетка</div><div class="card">`;
+  const B=payBase();
+  let h=`<div class="sec-title">ЗП считать от</div><div class="card pad"><div class="seg seg3">${[["mixed","Порог грязн."],["net","Всё чистые"],["gross","Всё грязные"]].map(([k,l])=>`<button data-base="${k}" aria-pressed="${B===k}">${l}</button>`).join("")}</div>
+    <p class="small" style="margin:0">${B==="net"?"Пороги сетки и процент считаются от суммы после комиссии сайта.":B==="mixed"?"Ставку определяет грязный тотал, а процент берётся с чистой суммы.":"Как раньше: всё от грязных сумм, комиссия сайта не учитывается."}</p></div>`;
+  h+=`<div class="sec-title">Процентная сетка</div><div class="card">`;
   for(const g of S.groups){
     h+=`<div class="grp" data-g="${g.id}"><div class="grp-head"><input class="inp" data-gname="${g.id}" value="${esc(g.name)}" aria-label="Название категории"><button class="x" data-delg="${g.id}" aria-label="Удалить категорию">×</button></div>`;
     [...g.tiers].sort((a,b)=>a.from-b.from).forEach((t,i)=>{
       const idx=g.tiers.indexOf(t);
       h+=`<div class="tier"><span>от</span><input class="inp num" inputmode="decimal" data-tfrom="${g.id}:${idx}" value="${t.from}" ${i===0?"disabled":""} aria-label="Порог"><span>→</span><input class="inp num" inputmode="decimal" data-tpct="${g.id}:${idx}" value="${t.pct}" aria-label="Процент"><span>%</span>${i===0?"<span></span>":`<button class="x" data-delt="${g.id}:${idx}" aria-label="Удалить порог">×</button>`}</div>`;
     });
+    h+=`<div class="fee"><span>Комиссия сайта</span><input class="inp num" inputmode="decimal" data-gfee="${g.id}" value="${num(g.fee)}" aria-label="Комиссия сайта, %"><span>%</span><span></span></div>`;
     h+=`<button class="link" data-addt="${g.id}">+ порог</button></div>`;
   }
   h+=`<div class="grp"><button class="link" data-act="addGroup">+ категория сетки</button></div></div>`;
@@ -737,9 +771,10 @@ function reportText(){
   const list=monthShifts(),c=calc(list);
   let s=`Отчёт за ${MONTHS[ui.m]} ${ui.y}\nСмен: ${list.length}\n\nТотал по пунктам:\n`;
   for(const f of state.settings.fields){const v=c.byField[f.id]||0;if(v)s+=`${f.name}: ${money(v)}\n`;}
-  s+=`\nЗП по сетке:\n`;
-  for(const r of c.rows){if(r.sum)s+=`${r.g.name}: ${money(r.sum)} × ${r.pct}% = ${money(r.pay)}\n`;}
-  s+=`\nТотал: ${money(c.total)}\nЗП: ${money(c.pay)}`;
+  s+=`\nТотал грязные: ${money(c.total)}\nТотал чистые: ${money(c.totalNet)}\n`;
+  s+=`\nЗП по сетке (${BASE_LBL[payBase()]}):\n`;
+  for(const r of c.rows){if(r.sum)s+=`${r.g.name}: ${money(r.paySum)} × ${r.pct}% = ${money(r.pay)}\n`;}
+  s+=`\nЗП: ${money(c.pay)}`;
   const A=state.adj[ui.y+"-"+String(ui.m+1).padStart(2,"0")]||[];const TN={bonus:"Бонус",fine:"Штраф",advance:"Аванс"};
   if(A.length){let p=c.pay;s+=`\n`;for(const a of A){const sg=a.type==="bonus"?1:-1;p+=sg*num(a.amount);s+=`\n${TN[a.type]}${a.note?" ("+a.note+")":""}: ${sg>0?"+":"−"}${money(num(a.amount))}`;}s+=`\nК выплате: ${money(p)}`;}
   return s;
@@ -748,14 +783,14 @@ function csv(){
   const list=monthShifts().slice().reverse(),F=state.settings.fields,c=calc(list);
   const q=v=>{v=String(v);return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const n=v=>String(Math.round(v*100)/100).replace(".",",");
-  const rows=[["Дата",...F.map(f=>f.name),"Тотал смены","Заметка"]];
-  for(const s of list)rows.push([s.date.split("-").reverse().join("."),...F.map(f=>s.vals[f.id]?n(s.vals[f.id]):""),n(shiftTotal(s)),s.note||""]);
-  rows.push(["Итого",...F.map(f=>n(c.byField[f.id]||0)),n(c.total),""]);
-  rows.push([]);rows.push(["Категория","Тотал","%","ЗП"]);
-  for(const r of c.rows)rows.push([r.g.name,n(r.sum),r.pct,n(r.pay)]);
-  rows.push(["ЗП за месяц","","",n(c.pay)]);
+  const rows=[["Дата",...F.map(f=>f.name),"Тотал смены","Чистые","Заметка"]];
+  for(const s of list)rows.push([s.date.split("-").reverse().join("."),...F.map(f=>s.vals[f.id]?n(s.vals[f.id]):""),n(shiftTotal(s)),n(shiftNet(s)),s.note||""]);
+  rows.push(["Итого",...F.map(f=>n(c.byField[f.id]||0)),n(c.total),n(c.totalNet),""]);
+  rows.push([]);rows.push(["Категория","Грязные","Комиссия %","Чистые","ЗП "+BASE_LBL[payBase()],"%","ЗП"]);
+  for(const r of c.rows)rows.push([r.g.name,n(r.sum),r.fee,n(r.net),n(r.paySum),r.pct,n(r.pay)]);
+  rows.push(["ЗП за месяц","","","","","",n(c.pay)]);
   const A=state.adj[ui.y+"-"+String(ui.m+1).padStart(2,"0")]||[];const TN={bonus:"Бонус",fine:"Штраф",advance:"Аванс"};
-  if(A.length){let p=c.pay;for(const a of A){const sg=a.type==="bonus"?1:-1;p+=sg*num(a.amount);rows.push([TN[a.type],a.note||"","",n(sg*num(a.amount))]);}rows.push(["К выплате","","",n(p)]);}
+  if(A.length){let p=c.pay;for(const a of A){const sg=a.type==="bonus"?1:-1;p+=sg*num(a.amount);rows.push([TN[a.type],a.note||"","","","","",n(sg*num(a.amount))]);}rows.push(["К выплате","","","","","",n(p)]);}
   return "﻿"+rows.map(r=>r.map(q).join(";")).join("\r\n");
 }
 async function giveFile(name,text,type){
@@ -779,6 +814,7 @@ document.addEventListener("click",e=>{
   if(t.dataset.day){const ds=t.dataset.day;if(ui.offMode){toggleOff(ds);render();return;}const sh=state.shifts.find(s=>s.date===ds);openShift(sh?sh.id:null,ds);return;}
   if(t.dataset.wd){const w=+t.dataset.wd,a=state.settings.daysOff;const i=a.indexOf(w);if(i>=0)a.splice(i,1);else a.push(w);save();render();return;}
   const S=state.settings;
+  if(t.dataset.base){S.payBase=t.dataset.base;save();render();return;}
   if(t.dataset.addt){const g=S.groups.find(x=>x.id===t.dataset.addt);const mx=Math.max(...g.tiers.map(x=>x.from));const last=g.tiers.find(x=>x.from===mx);g.tiers.push({from:mx+5000,pct:last.pct+5});save();render();return;}
   if(t.dataset.delt){const [gid,i]=t.dataset.delt.split(":");const g=S.groups.find(x=>x.id===gid);g.tiers.splice(+i,1);save();render();return;}
   if(t.dataset.delg){const gid=t.dataset.delg;if(S.fields.some(f=>f.group===gid)){toast("Сначала перенесите поля этой категории в другую");return;}S.groups=S.groups.filter(g=>g.id!==gid);save();render();return;}
@@ -794,6 +830,7 @@ document.addEventListener("click",e=>{
     case "setGoal":{const a=num($("#goalAmt").value);if(!a){toast("Укажите цель");break;}state.goals[ui.y+"-"+String(ui.m+1).padStart(2,"0")]={type:$("#goalType").value,amount:a};save();render();toast("Цель сохранена");break;}
     case "copyGoal":state.goals[ui.y+"-"+String(ui.m+1).padStart(2,"0")]={...state.goals[t.dataset.from]};save();render();break;
     case "clearGoal":delete state.goals[ui.y+"-"+String(ui.m+1).padStart(2,"0")];save();render();break;
+    case "toggleNet":S.showNet=!S.showNet;save();render();toast(S.showNet?"Чистые: минус комиссия сайта":"Грязные: как в отчётах");break;
     case "offMode":ui.offMode=!ui.offMode;render();break;
     case "welcomed":state.welcomed=true;save();render();break;
     case "keepDemo":state.shifts.forEach(s=>delete s.demo);save();render();toast("Смены сохранены как ваши");break;
@@ -807,26 +844,27 @@ document.addEventListener("click",e=>{
     case "backup":giveFile(`smeny-kopiya-${iso(new Date())}.json`,JSON.stringify(state,null,1),"application/json");break;
     case "resetSettings":{
       const p=t.parentElement;if(p.querySelector(".confirm"))return;
-      const d=document.createElement("div");d.className="confirm";d.innerHTML=`<span>Вернуть сетку и поля по умолчанию? Смены останутся, но суммы из удалённых полей пропадут из подсчёта.</span><div class="row"><button class="btn" data-act="cancelReset">Отмена</button><button class="btn danger" data-act="doReset">Вернуть</button></div>`;p.appendChild(d);break;}
+      const d=document.createElement("div");d.className="confirm";d.innerHTML=`<span>Вернуть сетку, комиссии и поля по умолчанию? Смены останутся, но суммы из удалённых полей пропадут из подсчёта.</span><div class="row"><button class="btn" data-act="cancelReset">Отмена</button><button class="btn danger" data-act="doReset">Вернуть</button></div>`;p.appendChild(d);break;}
     case "cancelReset":render();break;
-    case "doReset":{const o=state.settings;state.settings=defaultSettings();state.settings.daysOff=o.daysOff;state.settings.currency=o.currency;}save();render();toast("Сетка по умолчанию");break;
+    case "doReset":{const o=state.settings;state.settings=defaultSettings();state.settings.daysOff=o.daysOff;state.settings.currency=o.currency;state.settings.payBase=o.payBase||"mixed";state.settings.showNet=!!o.showNet;state.settings.feeV=1;}save();render();toast("Сетка по умолчанию");break;
   }
 });
 document.addEventListener("change",e=>{
   const t=e.target,S=state.settings;
   if(t.dataset.gname){S.groups.find(g=>g.id===t.dataset.gname).name=t.value.trim()||"Без названия";save();}
   else if(t.dataset.tfrom){const [gid,i]=t.dataset.tfrom.split(":");S.groups.find(g=>g.id===gid).tiers[+i].from=num(t.value);save();render();}
+  else if(t.dataset.gfee){S.groups.find(g=>g.id===t.dataset.gfee).fee=Math.max(0,Math.min(100,num(t.value)));save();}
   else if(t.dataset.tpct){const [gid,i]=t.dataset.tpct.split(":");S.groups.find(g=>g.id===gid).tiers[+i].pct=num(t.value);save();}
   else if(t.dataset.fname){S.fields.find(f=>f.id===t.dataset.fname).name=t.value.trim()||"Без названия";save();}
   else if(t.dataset.fgroup){S.fields.find(f=>f.id===t.dataset.fgroup).group=t.value;save();}
   else if(t.id==="cur"){S.currency=t.value.trim();save();}
-  else if(t.id==="restore"&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.settings||!Array.isArray(d.shifts))throw 0;state=d;save();render();toast("Копия восстановлена");}catch(_){toast("Это не файл копии из этого приложения");}};r.readAsText(t.files[0]);}
+  else if(t.id==="restore"&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.settings||!Array.isArray(d.shifts))throw 0;state=d;migrate();save();render();toast("Копия восстановлена");}catch(_){toast("Это не файл копии из этого приложения");}};r.readAsText(t.files[0]);}
 });
 $("#prevM").onclick=()=>{ui.m--;if(ui.m<0){ui.m=11;ui.y--;}render();};
 $("#nextM").onclick=()=>{ui.m++;if(ui.m>11){ui.m=0;ui.y++;}render();};
 $("#fab").onclick=()=>openShift(null);
 $("#mTitle").onclick=openMonths;
-window.__calc={rateFor,calc,state:()=>state,parseReport,totalForPay};
+window.__calc={rateFor,calc,state:()=>state,parseReport,totalForPay,shiftNet};
 render();
 })();
 </script>
